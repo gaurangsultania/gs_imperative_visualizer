@@ -1,179 +1,168 @@
-int sphereRadius;
+// Star system visualizer
+// Stars exist at 3 depth layers, each layer reacting to a different frequency band:
+//   Layer 1 (close)  — large, bright — driven by BASS
+//   Layer 2 (mid)    — medium        — driven by MIDS
+//   Layer 3 (far)    — tiny, dim     — driven by HIGHS
 
-float spherePrevX;
-float spherePrevY;
+int NUM_CLOSE = 14;
+int NUM_MID   = 38;
+int NUM_FAR   = 120;
 
-int yOffset;
+float[] closeX, closeY;
+float[] midX,   midY;
+float[] farX,   farY;
 
-boolean initialStatic = true;
-float[] extendingSphereLinesRadius;
+// Per-star random phase offsets so jitter feels organic, not lock-step
+float[] closePhase, midPhase, farPhase;
+
+boolean starsInitialised = false;
 
 
-// Draw static parts - prevents re-calculation - faster real time render
-void drawStatic() {
-  
-  if (initialStatic) {
-    extendingSphereLinesRadius = new float[241];
-    
-    for (int angle = 0; angle <= 240; angle += 4) {
-      extendingSphereLinesRadius[angle] = map(random(1), 0, 1, sphereRadius, sphereRadius * 7);
-    }
-    
-    initialStatic = false;
+void initStars() {
+  closeX = new float[NUM_CLOSE]; closeY = new float[NUM_CLOSE];
+  midX   = new float[NUM_MID];   midY   = new float[NUM_MID];
+  farX   = new float[NUM_FAR];   farY   = new float[NUM_FAR];
+  closePhase = new float[NUM_CLOSE];
+  midPhase   = new float[NUM_MID];
+  farPhase   = new float[NUM_FAR];
+
+  // Close stars — kept away from the dead-centre so the field looks open
+  for (int i = 0; i < NUM_CLOSE; i++) {
+    // Scatter across the full canvas but avoid a small centre circle
+    do {
+      closeX[i] = random(width);
+      closeY[i] = random(height);
+    } while (dist(closeX[i], closeY[i], width/2, height/2) < width * 0.08);
+    closePhase[i] = random(TWO_PI);
   }
 
-  // More extending lines
-  for (int angle = 0; angle <= 240; angle += 4) {
-  
-    float x = round(cos(radians(angle + 150)) * sphereRadius + center.x);
-    float y = round(sin(radians(angle + 150)) * sphereRadius + groundLineY - yOffset);
-    
-    float xDestination = x;
-    float yDestination = y;
+  for (int i = 0; i < NUM_MID; i++) {
+    midX[i] = random(width);
+    midY[i] = random(height);
+    midPhase[i] = random(TWO_PI);
+  }
 
-    // Draw lines in small increments to make it easier to work with 
-    for (int i = sphereRadius; i <= extendingSphereLinesRadius[angle]; i++) {
-      float x2 = cos(radians(angle + 150)) * i + center.x;
-      float y2 = sin(radians(angle + 150)) * i + groundLineY - yOffset;
-      
-      if (y2 <= getGroundY(x2)) { // Make sure it doesnt go into ground
-        xDestination = x2;
-        yDestination = y2;
-      }
-    }
-    
-    stroke(255);
-    
-    if (y <= getGroundY(x)) {
-      line(x, y, xDestination, yDestination);
-    }
+  for (int i = 0; i < NUM_FAR; i++) {
+    farX[i] = random(width);
+    farY[i] = random(height);
+    farPhase[i] = random(TWO_PI);
+  }
+
+  starsInitialised = true;
+}
+
+
+// Average a contiguous slice of the spectrum
+float bandAvg(float[] s, int lo, int hi) {
+  float total = 0;
+  int count = hi - lo;
+  for (int i = lo; i < hi; i++) total += s[i];
+  return total / count;
+}
+
+
+void drawAll(float[] sum) {
+  if (!starsInitialised) initStars();
+
+  // ── Frequency extraction ──────────────────────────────────────────
+  // sum[] has 256 bands ordered low → high
+  float bassAmp = bandAvg(sum,  0,  20);   // sub-bass + bass
+  float midAmp  = bandAvg(sum, 20,  90);   // lower-mids → presence
+  float highAmp = bandAvg(sum, 90, 256);   // upper-mids + air
+
+  // Normalise to [0,1] with tuned expected maxima
+  float bassN = constrain(bassAmp / 30.0, 0, 1);
+  float midN  = constrain(midAmp  /  5.0, 0, 1);
+  float highN = constrain(highAmp /  1.5, 0, 1);
+
+  // ── Background ───────────────────────────────────────────────────
+  // Deep-space gradient: solid black with faint blue-purple centre bloom
+  noStroke();
+  fill(0);
+  rect(0, 0, width, height);
+
+  // Subtle nebula bloom that pulses gently with bass
+  float bloomAlpha = 18 + bassN * 22;
+  float bloomR     = width * (0.45 + bassN * 0.12);
+  drawRadialGlow(width/2, height/2, bloomR, color(30, 10, 60), bloomAlpha);
+
+  // ── FAR STARS — tiny, dim, high-freq shimmer ──────────────────────
+  for (int i = 0; i < NUM_FAR; i++) {
+    // Tiny random displacement on every frame — perlin noise per star
+    float jitter = highN * 2.0;
+    float nx = farX[i] + noise(farX[i] * 0.01, frameCount * 0.05 + farPhase[i]) * jitter * 2 - jitter;
+    float ny = farY[i] + noise(farY[i] * 0.01, frameCount * 0.05 + farPhase[i] + 100) * jitter * 2 - jitter;
+
+    // Brightness flickers with highAmp
+    float bright = 90 + highN * 80;
+    float r = 0.6 + highN * 0.6;
+
+    noStroke();
+    fill(bright * 0.90, bright * 0.85, bright, 200);
+    ellipse(nx, ny, r * 2, r * 2);
+  }
+
+  // ── MID STARS — medium, teal-white, mid-freq shake ───────────────
+  for (int i = 0; i < NUM_MID; i++) {
+    // Oscillating displacement — each star has its own phase so they ripple
+    float phase = frameCount * 0.12 + midPhase[i];
+    float jitter = midN * 6.0;
+    float nx = midX[i] + sin(phase)         * jitter;
+    float ny = midY[i] + cos(phase * 1.3)   * jitter;
+
+    float bright = 140 + midN * 100;
+    float r = 1.4 + midN * 1.2;
+
+    // Soft teal-white
+    noStroke();
+    fill(bright * 0.70, bright, bright * 0.95, 220);
+    ellipse(nx, ny, r * 2, r * 2);
+
+    // Small halo
+    fill(100, 200, 190, 30 + midN * 40);
+    ellipse(nx, ny, r * 6, r * 6);
+  }
+
+  // ── CLOSE STARS — large, bright white, bass jolt ─────────────────
+  for (int i = 0; i < NUM_CLOSE; i++) {
+    // Sharp snap jitter: mostly still, sudden kick on bass hit
+    float phase = frameCount * 0.08 + closePhase[i];
+    float jitter = bassN * 12.0;
+    float nx = closeX[i] + sin(phase * 2.1) * jitter;
+    float ny = closeY[i] + cos(phase * 1.7) * jitter;
+
+    float bright = 200 + bassN * 55;
+    float r = 3.0 + bassN * 4.5;
+
+    // Bright white core
+    noStroke();
+    fill(bright, bright, bright, 240);
+    ellipse(nx, ny, r * 2, r * 2);
+
+    // Bass-reactive violet halo
+    float haloAlpha = 25 + bassN * 80;
+    fill(120, 80, 255, haloAlpha);
+    ellipse(nx, ny, r * 5, r * 5);
+
+    // Spike cross (4-point star shape) — scales with bass
+    float spikeLen = r * (1.8 + bassN * 3.5);
+    stroke(255, 255, 255, 60 + bassN * 120);
+    strokeWeight(unit / 18.0);
+    line(nx - spikeLen, ny, nx + spikeLen, ny);
+    line(nx, ny - spikeLen, nx, ny + spikeLen);
+    noStroke();
   }
 }
 
 
-// Draws everything
-void drawAll(float[] sum) {
-  // Center sphere
-  sphereRadius = 15 * round(unit);
-
-  spherePrevX = 0;
-  spherePrevY = 0;
-
-  yOffset = round(sin(radians(150)) * sphereRadius);
-
-  drawStatic();
-  
-  // Lines surrounding
-  float x = 0;
-  float y = 0;
-  int surrCount = 1;
-  
-  boolean direction = false;
-  
-  while (x < width * 1.5 && x > 0 - width / 2) {
-
-    float surroundingRadius;
-    
-    float surrRadMin = sphereRadius + sphereRadius * 1/2 * surrCount;
-    float surrRadMax = surrRadMin + surrRadMin * 1/8;
-
-    float surrYOffset;
-    
-    float addon = frameCount * 1.5;
-    
-    if (direction) {
-      addon = addon * 1.5;
-    }
-
-    for (float angle = 0; angle <= 240; angle += 1.5) {
-      
-      surroundingRadius = map(sin(radians(angle * 7 + addon)), -1, 1, surrRadMin, surrRadMax); // Faster rotation through angles, radius oscillates
-      
-      surrYOffset = sin(radians(150)) * surroundingRadius;
-
-      x = round(cos(radians(angle + 150)) * surroundingRadius + center.x);
-      y = round(sin(radians(angle + 150)) * surroundingRadius + getGroundY(x) - surrYOffset);
-
-      noStroke();
-      fill(map(surroundingRadius, surrRadMin, surrRadMax, 100, 255));
-      circle(x, y, 3 * unit / 10.24);
-      noFill();
-    }
-
-    direction = !direction;
-    
-    surrCount += 1;
-  }
-
-  // Lines extending from sphere
-  float extendingLinesMin = sphereRadius * 1.3;
-  float extendingLinesMax = sphereRadius * 3.5; 
-  
-  float xDestination;
-  float yDestination;
-  
-  for (int angle = 0; angle <= 240; angle++) {
-
-    float extendingSphereLinesRadius = map(noise(angle * 0.3), 0, 1, extendingLinesMin, extendingLinesMax);
-        
-    // Radius are mapped differently for highs, mids, and lows - alter higher mapping number for different result (eg. 0.8 to 0.2 in the highs)
-    if (sum[0] != 0) {
-      if (angle >= 0 && angle <= 30) {
-        extendingSphereLinesRadius = map(sum[240 - round(map((angle), 0, 30, 0, 80))], 0, 0.8, extendingSphereLinesRadius - extendingSphereLinesRadius / 8, extendingLinesMax * 1.5); // Highs
-      }
-      
-      else if (angle > 30 && angle <= 90) {
-        extendingSphereLinesRadius = map(sum[160 - round(map((angle - 30), 0, 60, 0, 80))], 0, 3, extendingSphereLinesRadius - extendingSphereLinesRadius / 8, extendingLinesMax * 1.5); // Mids
-      }
-      
-      else if (angle > 90 && angle <= 120) {
-        extendingSphereLinesRadius = map(sum[80 - round(map((angle - 90), 0, 30, 65, 80))], 0, 40, extendingSphereLinesRadius - extendingSphereLinesRadius / 8, extendingLinesMax * 1.5); // Bass
-      }
-      
-      else if (angle > 120 && angle <= 150) {
-        extendingSphereLinesRadius = map(sum[0 + round(map((angle - 120), 0, 30, 0, 15))], 0, 40, extendingSphereLinesRadius - extendingSphereLinesRadius / 8, extendingLinesMax * 1.5); // Bass
-      }
-      
-      else if (angle > 150 && angle <= 210) {
-        extendingSphereLinesRadius = map(sum[80 + round(map((angle - 150), 0, 60, 0, 80))], 0, 3, extendingSphereLinesRadius - extendingSphereLinesRadius / 8, extendingLinesMax * 1.5); // Mids
-      }
-      
-      else if (angle > 210) {
-        extendingSphereLinesRadius = map(sum[160 + round(map((angle - 210), 0, 30, 0, 80))], 0, 0.8, extendingSphereLinesRadius - extendingSphereLinesRadius / 8, extendingLinesMax * 1.5); // Highs
-      }
-    }
-    
-    x = round(cos(radians(angle + 150)) * sphereRadius + center.x);
-    y = round(sin(radians(angle + 150)) * sphereRadius + groundLineY - yOffset);
-
-    xDestination = x;
-    yDestination = y;
-
-    for (int i = sphereRadius; i <= extendingSphereLinesRadius; i++) {
-      int x2 = round(cos(radians(angle + 150)) * i + center.x);
-      int y2 = round(sin(radians(angle + 150)) * i + groundLineY - yOffset);
-      
-      if (y2 <= getGroundY(x2)) { // Make sure it doesnt go into ground
-        xDestination = x2;
-        yDestination = y2;
-      }
-    }
-    
-    stroke(map(extendingSphereLinesRadius, extendingLinesMin, extendingLinesMax, 200, 255));
-    
-    if (y <= getGroundY(x))  {
-      line(x, y, xDestination, yDestination);
-    }
-  }
-
-  // Ground line
-  for (int groundX = 0; groundX <= width; groundX++) {
-
-    float groundY = getGroundY(groundX);
-
+// Draws a soft radial glow without any library dependencies
+void drawRadialGlow(float cx, float cy, float maxR, color c, float alpha) {
+  int steps = 18;
+  for (int i = steps; i > 0; i--) {
+    float r   = maxR * (i / float(steps));
+    float a   = alpha * (1.0 - i / float(steps));
+    fill(red(c), green(c), blue(c), a);
     noStroke();
-    fill(255);
-    circle(groundX, groundY, 1.8 * unit / 10.24);
-    noFill();
+    ellipse(cx, cy, r * 2, r * 2);
   }
 }

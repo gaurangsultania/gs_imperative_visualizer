@@ -49,8 +49,6 @@ float[] sum = new float[bands];
 
 // Graphics
 float unit;
-int groundLineY;
-PVector center;
 
 
 // Processing 3.0 function for setting size() with variables
@@ -73,10 +71,8 @@ void setup() {
   }
 
   // Graphics related variable setting
-  unit = height / 100; // Everything else can be based around unit to make it change depending on size 
+  unit = height / 100.0;
   strokeWeight(unit / 10.24);
-  groundLineY = height * 3/4;
-  center = new PVector(width / 2, height * 3/4);
   
   // Set up .mp4 export
   if (export) {
@@ -204,25 +200,6 @@ void draw() {
 }
 
 
-// Get the Y position at position X of ground sine wave
-float getGroundY(float groundX) {
-
-  float angle = 1.1 * groundX / unit * 10.24;
-
-  float groundY = sin(radians(angle + frameCount * 2)) * unit * 1.25 + groundLineY - unit * 1.25;
-
-  return groundY;
-}
-
-
-// Does circle contain point
-boolean circleContains(PVector position, PVector center, float radius) {
-  // If distance between center and point is less than radius, then circle contains
-  if (dist(position.x, position.y, center.x, center.y) < radius) {
-    return true;
-  }
-  return false;
-}
 
 
 // Minim based audio FFT to data text file conversion.
